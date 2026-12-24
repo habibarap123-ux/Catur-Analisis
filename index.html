@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Analisis Catur</title>
+<meta name="claude:search" content="Papan analisis catur berbahasa Indonesia. Tempel PGN atau FEN, lihat panah langkah terbaik, bar evaluasi, dan penilaian tiap langkah, mirip fitur analisis situs catur.">
+<style>
+:root{--bg:#eef1f4;--panel:#fff;--ink:#17222e;--mute:#5b6b7a;--light:#dfe6ec;--dark:#6b87a0;--acc:#1f6feb;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121a23;--panel:#1c2733;--ink:#e8eef4;--mute:#97a8b9;--light:#b9c8d6;--dark:#52718d;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#121a23;--panel:#1c2733;--ink:#e8eef4;--mute:#97a8b9;--light:#b9c8d6;--dark:#52718d;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:10px}
+#wrap{display:flex;gap:6px}
+#bar{width:14px;background:#26313c;position:relative;border:1px solid var(--mute)}#fill{position:absolute;bottom:0;width:100%;height:50%;background:#fff}
+svg{flex:1;width:0;touch-action:none;user-select:none}
+.p{font-size:84px;text-anchor:middle;pointer-events:none;paint-order:stroke;stroke-width:3px}
+#info{margin:8px 0;font-weight:600;min-height:2.6em}
+.row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
+button{flex:1;padding:10px 6px;border:0;border-radius:6px;background:var(--panel);color:var(--ink);font:inherit}
+button.on{background:var(--acc);color:#fff}
+.box{background:var(--panel);border-radius:6px;padding:8px;margin:6px 0;max-height:180px;overflow:auto}
+#moves span{display:inline-block;padding:3px 5px;border-radius:4px}#moves span.on{background:var(--acc);color:#fff}
+textarea{width:100%;background:var(--panel);color:var(--ink);border:1px solid var(--mute);border-radius:6px;padding:8px}
+small{color:var(--mute)}
+</style></head><body><main>
+<div id="wrap"><div id="bar"><div id="fill"></div></div><svg id="bd" viewBox="0 0 800 800"></svg></div>
+<div id="info"></div>
+<div class="row"><button id="first" aria-label="Awal">⏮</button><button id="prev" aria-label="Mundur">◀</button><button id="next" aria-label="Maju">▶</button><button id="last" aria-label="Akhir">⏭</button></div>
+<div class="row"><button id="flip">Balik papan</button><button id="arr" class="on">Panah mesin</button><button id="draw">Gambar panah</button></div>
+<div class="box" id="lines"></div>
+<div class="box" id="moves"></div>
+<textarea id="txt" rows="4" placeholder="Tempel PGN atau FEN di sini"></textarea>
+<div class="row"><button id="load">Muat</button><button id="all">Analisis semua</button><button id="new">Reset</button></div>
+<small id="eng"></small>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script>
+const SF='stockfish-19-lite-single.js';
+const $=i=>document.getElementById(i),G={p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
+let fens=[new Chess().fen()],mv=[],i=0,flip=false,show=true,draw=false,sel=null,user=[],from=null,cache={};
+let sf=null,busy=null,want=null,batch=false,ready=false;
+
+const xy=s=>{let f=s.charCodeAt(0)-97,r=+s[1]-1;return flip?[(7-f)*100,r*100]:[f*100,(7-r)*100]};
+function arrow(a,b,color,w){const[x,y]=xy(a),[u,v]=xy(b),ang=Math.atan2(v-y,u-x),ex=u+50-28*Math.cos(ang),ey=v+50-28*Math.sin(ang),h=w*2,
+pt=(d,s)=>(ex+d*Math.cos(ang)-s*Math.sin(ang))+','+(ey+d*Math.sin(ang)+s*Math.cos(ang));
+return `<g opacity=".75" pointer-events="none"><line x1="${x+50}" y1="${y+50}" x2="${ex}" y2="${ey}" stroke="${color}" stroke-width="${w}"/><polygon fill="${color}" points="${pt(h*.9,0)} ${pt(-2,h*.8)} ${pt(-2,-h*.8)}"/></g>`}
+
+function render(){
+ const c=new Chess(fens[i]);let s='';
+ const legal=sel?c.moves({square:sel,verbose:true}).map(m=>m.to):[];
+ const last=i?mv[i-1]:null;
+ for(let f=0;f<8;f++)for(let r=1;r<=8;r++){
+  const q='abcdefgh'[f]+r,[x,y]=xy(q),p=c.get(q);
+  s+=`<rect x="${x}" y="${y}" width="100" height="100" fill="var(--${(f+r)%2?'dark':'light'})"/>`;
+  if(q===sel||last&&(q===last.from||q===last.to))s+=`<rect x="${x}" y="${y}" width="100" height="100" fill="#f2d33c" opacity=".5"/>`;
+  if(p)s+=`<text class="p" x="${x+50}" y="${y+80}" fill="${p.color==='w'?'#fff':'#111'}" stroke="${p.color==='w'?'#222':'#ddd'}">${G[p.type]}\uFE0E</text>`;
+  if(legal.includes(q))s+=`<circle cx="${x+50}" cy="${y+50}" r="16" fill="#000" opacity=".3"/>`;
+ }
+ const e=cache[fens[i]];
+ if(show&&e)e.lines.slice().reverse().forEach((l,k,a)=>{const n=a.length-1-k;s+=arrow(l.m.slice(0,2),l.m.slice(2,4),n?'#3b8ee8':'#2fa84f',n?14-n*3:24)});
+ user.forEach(a=>s+=arrow(a[0],a[1],'#f08a00',20));
+ $('bd').innerHTML=s;
+ $('fill').style.height=(e?100/(1+Math.exp(-e.cp/250)):50)+'%';
+ $('lines').innerHTML=c.game_over()?(c.in_checkmate()?'Skakmat':'Remis'):e?e.lines.map((l,k)=>`<div><b>${fmt(l.cp)}</b> ${k+1}. ${san(fens[i],l.pv)}</div>`).join(''):'Menghitung…';
+ $('info').textContent=i?`${mv[i-1].san} ${grade(i)}`:(c.turn()==='w'?'Giliran putih':'Giliran hitam');
+ $('moves').innerHTML=mv.map((m,k)=>`${k%2?'':'<small>'+(k/2+1)+'.</small>'}<span data-i="${k+1}" class="${k+1===i?'on':''}">${m.san} ${grade(k+1).split(' ')[0]}</span>`).join(' ')||'<small>Gerakkan bidak atau muat PGN.</small>';
+}
+const fmt=cp=>Math.abs(cp)>9000?(cp>0?'+M':'-M'):(cp>0?'+':'')+(cp/100).toFixed(2);
+function san(f,pv){const c=new Chess(f);return pv.slice(0,6).map(u=>{const m=c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});return m?m.san:''}).join(' ')}
+function grade(k){const a=cache[fens[k-1]],b=cache[fens[k]];if(!a||!b)return'';
+ const m=mv[k-1];if(a.lines[0]&&a.lines[0].m.slice(0,4)===m.from+m.to)return'★ Langkah terbaik';
+ const clamp=v=>Math.max(-1000,Math.min(1000,v)),loss=(clamp(a.cp)-clamp(b.cp))*(m.color==='w'?1:-1);
+ return loss<30?'✓ Sangat bagus':loss<80?'👍 Bagus':loss<150?'?! Kurang akurat':loss<300?'? Kesalahan':'?? Blunder'}
+
+function analyse(f){
+ const c=new Chess(f);
+ if(c.game_over()){cache[f]={cp:c.in_checkmate()?(c.turn()==='w'?-10000:10000):0,lines:[],done:1};return done(f)}
+ if(cache[f]&&cache[f].done)return done(f);
+ if(!ready)return;
+ if(sf){want=f;if(busy){sf.postMessage('stop')}else start()}
+ else setTimeout(()=>{if(f!==fens[i]&&!batch)return;cache[f]=mini(f);done(f)},30);
+}
+function start(){busy=want;want=null;cache[busy]={cp:0,lines:[]};sf.postMessage('position fen '+busy);sf.postMessage('go depth 14')}
+function onmsg(t){
+ if(t==='readyok'){ready=true;$('eng').textContent='Mesin: Stockfish 19 lite';return analyse(fens[i])}
+ if(!busy)return;
+ const m=t.match(/ depth (\d+).* multipv (\d+) score (cp|mate) (-?\d+)(?!.*bound).* pv (.+)/);
+ if(m){const sign=busy.split(' ')[1]==='w'?1:-1,cp=sign*(m[3]==='cp'?+m[4]:(+m[4]>0?10000:-10000)),e=cache[busy];
+  e.lines[m[2]-1]={cp,m:m[5].split(' ')[0],pv:m[5].split(' ')};if(m[2]==='1')e.cp=cp;
+  if(+m[1]>=8&&busy===fens[i]&&!from)render()}
+ if(t.startsWith('bestmove')){const f=busy;busy=null;if(want){delete cache[f];start()}else{cache[f].done=1;done(f)}}
+}
+function done(f){if(f===fens[i])render();if(batch){const n=fens.findIndex(x=>!(cache[x]&&cache[x].done));if(n<0){batch=false;render()}else{i=n;render();analyse(fens[n])}}}
+function fallback(){if(ready)return;if(sf)sf.terminate&&sf.terminate();sf=null;ready=true;$('eng').textContent='Mesin cadangan (lemah): Stockfish gagal dimuat.';analyse(fens[i])}
+try{sf=new Worker(SF);
+ sf.onmessage=e=>onmsg(String(e.data));sf.onerror=fallback;
+ sf.postMessage('uci');sf.postMessage('setoption name MultiPV value 3');sf.postMessage('isready');setTimeout(fallback,30000)}catch(e){fallback()}
+
+const V={p:100,n:320,b:330,r:500,q:900,k:0};
+function ev(c){let s=0;c.board().forEach((row,r)=>row.forEach((p,f)=>{if(p){const center=p.type==='k'?0:14-2*(Math.abs(3.5-r)+Math.abs(3.5-f));s+=(V[p.type]+center*2)*(p.color===c.turn()?1:-1)}}));return s}
+function nega(c,d,a,b){const ms=c.moves({verbose:true});if(!ms.length)return c.in_check()?-10000:0;
+ if(d<=0){const s=ev(c);if(s>=b||d<=-2)return s;a=Math.max(a,s)}
+ for(const m of ms){if(d<=0&&!m.captured)continue;c.move(m);const s=-nega(c,d-1,-b,-a);c.undo();if(s>=b)return s;a=Math.max(a,s)}return a}
+function mini(f){const c=new Chess(f),sign=c.turn()==='w'?1:-1;
+ const l=c.moves({verbose:true}).map(m=>{c.move(m);const s=-nega(c,1,-1e5,1e5);c.undo();const u=m.from+m.to+(m.promotion||'');return{cp:s*sign,s,m:u,pv:[u]}}).sort((a,b)=>b.s-a.s).slice(0,3);
+ return{cp:l[0].cp,lines:l,done:1}}
+
+function go(n){batch=false;i=Math.max(0,Math.min(fens.length-1,n));sel=null;user=[];render();analyse(fens[i])}
+function sq(e){const r=$('bd').getBoundingClientRect();let f=Math.floor((e.clientX-r.left)/r.width*8),k=7-Math.floor((e.clientY-r.top)/r.height*8);if(f<0||f>7||k<0||k>7)return null;if(flip){f=7-f;k=7-k}return'abcdefgh'[f]+(k+1)}
+$('bd').onpointerdown=e=>{from=sq(e)};
+$('bd').onpointerup=e=>{const to=sq(e),a=from;from=null;if(!to||!a)return;
+ if(draw){if(a!==to){user.push([a,to]);render()}return}
+ const c=new Chess(fens[i]),src=a!==to?a:sel;
+ const m=src&&c.move({from:src,to,promotion:'q'});
+ if(m){fens=fens.slice(0,i+1).concat(c.fen());mv=mv.slice(0,i).concat(m);go(i+1)}
+ else{sel=c.get(to)&&c.get(to).color===c.turn()?to:null;render()}};
+$('first').onclick=()=>go(0);$('prev').onclick=()=>go(i-1);$('next').onclick=()=>go(i+1);$('last').onclick=()=>go(1e4);
+$('flip').onclick=()=>{flip=!flip;render()};
+$('arr').onclick=e=>{show=!show;e.target.classList.toggle('on',show);render()};
+$('draw').onclick=e=>{draw=!draw;sel=null;e.target.classList.toggle('on',draw);render()};
+$('moves').onclick=e=>{const s=e.target.closest('[data-i]');if(s)go(+s.dataset.i)};
+$('new').onclick=()=>{fens=[new Chess().fen()];mv=[];$('txt').value='';go(0)};
+$('load').onclick=()=>{const t=$('txt').value.trim(),c=new Chess();
+ if(c.load(t)){fens=[c.fen()];mv=[];return go(0)}
+ if(t&&c.load_pgn(t,{sloppy:true})){const h=c.history({verbose:true}),r=new Chess(c.header().FEN||new Chess().fen());fens=[r.fen()];h.forEach(m=>{r.move(m.san);fens.push(r.fen())});mv=h;return go(0)}
+ $('info').textContent='PGN/FEN tidak terbaca. Periksa teksnya lalu muat lagi.'};
+$('all').onclick=()=>{if(!ready)return;batch=true;i=0;render();analyse(fens[0])};
+render();
+</script></body></html>
